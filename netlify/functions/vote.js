@@ -10,26 +10,27 @@ const json = (status, body) => ({
 const norm = (s) =>
   String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 
-// Body: { name, picks: { bebidas: 'p1', comida: 'p3' } }  (se puede votar una o las dos)
+// Body: { name, email, picks: { bebidas: 'p1', comida: 'p3' }, soloTorta }  (se puede votar una, las dos o solo torta)
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method not allowed' });
   try {
-    const { name, email, picks } = JSON.parse(event.body || '{}');
+    const { name, email, picks, soloTorta } = JSON.parse(event.body || '{}');
     const d = await getDb();
     const config = await d.collection('config').findOne({ _id: 'main' });
     const open = config && (config.pollOpen !== undefined ? config.pollOpen : !(config.poll && config.poll.open === false));
     if (!open) return json(403, { error: 'closed' });
 
     // Cada elección debe ser un producto del grupo que corresponde a la pregunta
+    const cakeOnly = soloTorta === true; // sin bebida ni comida: se ignoran los picks
     const chosen = [];
     for (const g of VOTE_GROUPS) {
-      const id = picks && picks[g];
+      const id = !cakeOnly && picks && picks[g];
       if (!id) continue;
       const prod = await d.collection('products').findOne({ _id: String(id), group: g });
       if (!prod) return json(400, { error: 'invalid option' });
       chosen.push({ group: g, productId: prod._id });
     }
-    if (!chosen.length) return json(400, { error: 'invalid option' });
+    if (!cakeOnly && !chosen.length) return json(400, { error: 'invalid option' });
 
     const people = await d.collection('people').find({}).toArray();
     // Hay que coincidir en nombre Y correo (la misma respuesta si falla cualquiera de los dos)
@@ -49,7 +50,7 @@ exports.handler = async (event) => {
     // Máximo MAX_VOTES envíos por persona (incremento atómico: dos envíos simultáneos no se cuelan)
     const inc = await d.collection('people').updateOne(
       { _id: person._id, $or: [{ voteCount: { $exists: false } }, { voteCount: { $lt: MAX_VOTES } }] },
-      { $inc: { voteCount: 1 } }
+      { $inc: { voteCount: 1 }, $set: { soloTorta: cakeOnly } }
     );
     if (!inc.matchedCount) return json(403, { error: 'vote limit' });
 

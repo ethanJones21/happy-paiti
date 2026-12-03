@@ -66,7 +66,7 @@ async function syncVotes(){
     if(saving || !st) return;            // si el admin empezó a editar mientras tanto, no se toca nada
     st.people.forEach(sp=>{
       const u = S.people.find(x=>x.id===sp.id); if(!u) return;
-      u.items = sp.items;
+      u.items = sp.items; u.soloTorta = sp.soloTorta;
       const tr = document.querySelector(`#tbody tr[data-uid="${u.id}"]`);
       if(tr) tr.querySelectorAll('input[data-pid]').forEach(cb=>{ cb.checked = !!u.items[cb.dataset.pid]; });
     });
@@ -116,6 +116,12 @@ function calc(){
   });
   return {rows, payers, bdayItems, torta, desayuno, bd, price};
 }
+
+// Icono flotante junto al nombre de quien votó "solo torta" (no es una columna)
+const cakeBadge = u => `<span class="cakebadge" role="img" aria-label="Solo torta" title="Solo torta" ${u.soloTorta?'':'hidden'}>🍰</span>`;
+
+// Panel: botón para que el admin marque o quite "solo torta" (su estado lo pinta refresh)
+const cakeBtn = `<button type="button" class="cakebtn" data-cake aria-pressed="false">🍰 Solo torta</button>`;
 
 // ---- Render ----
 function renderProds(){
@@ -175,7 +181,7 @@ function renderPublic(){
       : r.st==='Cumpleañero' ? `<span class="pill p-bd">Cumpleañero</span>`
       : `<span class="pill p-ex">Excluido</span>`;
     return `<tr class="${r.u.id===S.bday?'bday':(r.u.excluded?'excl':'')}">
-      <td class="sticky name"><div class="nm"><span class="idx">${idx+1}</span><span class="pname">${esc(r.u.name)}</span></div></td>
+      <td class="sticky name"><div class="nm"><span class="idx">${idx+1}</span><span class="pname">${esc(r.u.name)}</span>${cakeBadge(r.u)}</div></td>
       ${S.prods.map((p,i)=>`<td class="chkc${gs(i)}"><span class="chk">${r.u.items[p.id]?ic('check'):''}</span></td>`).join('')}
       <td class="num gs">${r.pay?fmt(r.torta):''}</td>
       <td class="num">${r.pay?fmt(r.desayuno):''}</td>
@@ -215,7 +221,7 @@ function renderTable(){
 
   $('tbody').innerHTML = S.people.map((u,idx)=>`
     <tr data-uid="${u.id}">
-      <td class="sticky name"><div class="nm"><span class="idx">${idx+1}</span><input type="text" data-k="name" value="${esc(u.name)}" aria-label="Nombre de la persona ${idx+1}" placeholder="Nombre"></div></td>
+      <td class="sticky name"><div class="nm"><span class="idx">${idx+1}</span><input type="text" data-k="name" value="${esc(u.name)}" aria-label="Nombre de la persona ${idx+1}" placeholder="Nombre">${cakeBtn}</div></td>
       ${S.prods.map((p,i)=>`<td class="chkc${gs(i)}"><label class="chk"><input type="checkbox" data-pid="${p.id}" aria-label="${esc(p.name)}" ${u.items[p.id]?'checked':''} ${u.excluded?'disabled':''}></label></td>`).join('')}
       <td class="num gs" data-c="torta"></td>
       <td class="num" data-c="des"></td>
@@ -247,6 +253,10 @@ function refresh(){
     const tr = trs[i]; if(!tr) return;
     tr.className = r.u.id===S.bday ? 'bday' : (r.u.excluded ? 'excl' : '');
     S.prods.forEach(p=>{ const el = tr.querySelector(`[data-amt="${p.id}"]`); if(el) el.textContent = fmt(r.lines[p.id]); tp[p.id]=(tp[p.id]||0)+r.lines[p.id]; });
+    const ck = tr.querySelector('[data-cake]');
+    ck.hidden = !r.pay;                       // ni excluidos ni cumpleañero
+    ck.setAttribute('aria-pressed', !!r.u.soloTorta);
+    ck.title = r.u.soloTorta ? 'Quitar "solo torta"' : 'Marcar que quiere solo torta (quita su bebida y comida)';
     tr.querySelector('[data-c=torta]').textContent = fmt(r.torta);
     tr.querySelector('[data-c=des]').textContent = fmt(r.desayuno);
     tr.querySelector('[data-c=total]').textContent = fmt(r.total);
@@ -351,23 +361,30 @@ if(!ADMIN){
     $('voteQ').textContent = 'Tu voto';
     $('voteOpts').innerHTML = pollQs().map(x=>`<fieldset class="vq"><legend>${x.q}</legend>` +
       x.opts.map(p=>`<label class="vopt"><input type="radio" name="pick-${x.group}" value="${p.id}"> ${esc(p.name)}</label>`).join('') +
-      `</fieldset>`).join('');
+      `</fieldset>`).join('') +
+      `<label class="vopt vcake"><input type="checkbox" id="voteCake"> 🍰 Solo torta</label>`;
     msg.textContent = ''; msg.classList.remove('sending'); $('voteEmail').value = ''; dlg.showModal(); $('voteName').focus();
   });
   $('voteCancel').addEventListener('click',()=>dlg.close());
+  // "Solo torta" y las bebidas/comidas se excluyen entre sí
+  $('voteOpts').addEventListener('change',e=>{
+    if(e.target.id!=='voteCake') $('voteCake').checked = false;
+    else if(e.target.checked) $('voteOpts').querySelectorAll('input[type=radio]').forEach(r=>{ r.checked = false; });
+  });
   $('voteForm').addEventListener('submit',async e=>{
     e.preventDefault();
     const picks = {};
     QUESTIONS.forEach(x=>{ const c = dlg.querySelector(`input[name=pick-${x.group}]:checked`); if(c) picks[x.group] = c.value; });
+    const soloTorta = $('voteCake').checked;
     const err = t => { msg.classList.remove('sending'); msg.textContent = t; };
     if(!$('voteName').value.trim()){ err('Escribe tu nombre.'); return; }
     if(!$('voteEmail').value.trim()){ err('Escribe tu correo.'); return; }
-    if(!Object.keys(picks).length){ err('Elige al menos una opción.'); return; }
+    if(!soloTorta && !Object.keys(picks).length){ err('Elige al menos una opción.'); return; }
     msg.textContent = 'Enviando…'; msg.classList.add('sending');
     const sendBtn = $('voteSend'), sendTxt = sendBtn.textContent;
     sendBtn.disabled = true; sendBtn.classList.add('loading'); sendBtn.textContent = 'Enviando…';
     try{
-      const r = await fetch('/api/vote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('voteName').value,email:$('voteEmail').value,picks})});
+      const r = await fetch('/api/vote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('voteName').value,email:$('voteEmail').value,picks,soloTorta})});
       const j = await r.json().catch(()=>({}));
       if(r.status===404){ err('El nombre y el correo no coinciden con ningún participante.'); return; }
       if(r.status===403 && j.error==='vote limit'){ err('Ya usaste tus '+MAX_VOTES+' votos.'); return; }
@@ -425,7 +442,11 @@ $('addProd').addEventListener('click',()=>{
 $('tbody').addEventListener('input',e=>{
   const tr = e.target.closest('tr'); if(!tr) return;
   const u = S.people.find(x=>x.id===tr.dataset.uid); const t = e.target;
-  if(t.dataset.pid){ if(t.checked) u.items[t.dataset.pid]=true; else delete u.items[t.dataset.pid]; }
+  if(t.dataset.pid){
+    if(t.checked) u.items[t.dataset.pid]=true; else delete u.items[t.dataset.pid];
+    // Si el admin le marca una bebida o comida, deja de ser "solo torta"
+    if(t.checked && QUESTIONS.some(x=>x.group===S.prods.find(p=>p.id===t.dataset.pid)?.group)) u.soloTorta = false;
+  }
   else if(t.dataset.k==='name'){ u.name = t.value; const sel=$('bday').value; renderBdaySelect(); $('bday').value = sel; const nm=$('plist').querySelector(`li[data-uid="${u.id}"] .pn2`); if(nm) nm.textContent = u.name.trim()||'(sin nombre)'; }
   else if(t.dataset.k==='excluded'){
     u.excluded = t.checked; save(); setTimeout(()=>{ renderPeople(); renderTable(); },0); return;
@@ -448,6 +469,16 @@ $('tbody').addEventListener('click',e=>{
     u.paid = row.total; tr.querySelector('input[data-k=paid]').value = row.total;
     save(); refresh(); return;
   }
+  const ck = e.target.closest('[data-cake]');
+  if(ck){
+    const tr = ck.closest('tr'); const u = S.people.find(x=>x.id===tr.dataset.uid);
+    u.soloTorta = !u.soloTorta;
+    if(u.soloTorta) S.prods.filter(p=>QUESTIONS.some(x=>x.group===p.group)).forEach(p=>{
+      delete u.items[p.id];
+      const cb = tr.querySelector(`input[data-pid="${p.id}"]`); if(cb) cb.checked = false;
+    });
+    save(); refresh(); return;
+  }
   const id = e.target.closest('[data-delp]')?.dataset.delp; if(!id) return;
   const u = S.people.find(x=>x.id===id);
   if(!confirm('¿Quitar a '+(u.name.trim()||'esta persona')+'?')) return;
@@ -463,7 +494,7 @@ $('addPerson').addEventListener('click',()=>{
 $('btnLogout').addEventListener('click',toLogin);
 $('btnReset').addEventListener('click',()=>{
   if(!confirm('Nuevo cumpleaños: se borran consumos, pagos, cumpleañero, torta y votos. Se conservan la lista de personas y de productos. ¿Continuar?')) return;
-  S.people.forEach(u=>{ u.items = {}; u.paid = null; });
+  S.people.forEach(u=>{ u.items = {}; u.paid = null; u.soloTorta = false; });
   S.bday = ''; S.cake = 0;
   S.poll = {open:true};
   save(); renderAll();

@@ -3,7 +3,7 @@ const { MongoClient } = require('mongodb');
 // Colecciones:
 //   config        1 documento (_id 'main'): torta, cumpleañero, contador de ids, votación abierta/cerrada
 //   products      { _id, name, price, group, order }
-//   people        { _id, name, email, paid, excluded, voteCount, order }   (email: privado, sólo lo ve el admin; sirve para validar el voto)
+//   people        { _id, name, email, paid, excluded, voteCount, soloTorta, order }   (email: privado, sólo lo ve el admin; sirve para validar el voto)
 //   consumptions  { _id 'personId:productId', personId, productId }   <- qué consumió cada persona
 //   votes         { _id 'personId:grupo', personId, group, productId, name }
 //                 Votación fija: una pregunta por grupo (bebidas, comida); las opciones son los productos del grupo.
@@ -57,10 +57,14 @@ async function saveState(d, s) {
   const prevCfg = await d.collection('config').findOne({ _id: 'main' });
   const bdayChanged = !!prevCfg && String(prevCfg.bdayId || '') !== String(s.bday || '');
   const prevVotes = Object.fromEntries(prevPeople.map((p) => [p._id, p.voteCount || 0]));
+  const prevSolo = Object.fromEntries(prevPeople.map((p) => [p._id, !!p.soloTorta]));
+  // Quien tiene marcada una bebida o comida ya no es "solo torta"
+  const voteProds = prods.filter((p) => VOTE_GROUPS.includes(p.group)).map((p) => p._id);
   const people = s.people.map((p, i) => ({
     _id: String(p.id), name: String(p.name || ''),
     email: String(p.email !== undefined ? p.email : prevEmail[String(p.id)] || '').trim().toLowerCase(),
     excluded: !!p.excluded,
+    soloTorta: !!(p.soloTorta !== undefined ? p.soloTorta : prevSolo[String(p.id)]) && !voteProds.some((id) => p.items && p.items[id]),
     voteCount: bdayChanged ? 0 : prevVotes[String(p.id)] || 0,
     paid: p.paid == null || p.paid === '' ? null : +p.paid, order: i,
   }));
@@ -114,7 +118,7 @@ async function loadState(d) {
   return {
     cake: config.cake, bday: config.bdayId, seq: config.seq,
     prods: prods.map((p) => ({ id: p._id, name: p.name, price: p.price, group: p.group })),
-    people: people.map((p) => ({ id: p._id, name: p.name, email: p.email || '', voteCount: p.voteCount || 0, items: items[p._id] || {}, paid: p.paid, excluded: p.excluded })),
+    people: people.map((p) => ({ id: p._id, name: p.name, email: p.email || '', voteCount: p.voteCount || 0, soloTorta: !!p.soloTorta, items: items[p._id] || {}, paid: p.paid, excluded: p.excluded })),
     poll: { open },
   };
 }

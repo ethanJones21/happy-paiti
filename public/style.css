@@ -199,4 +199,11 @@ dialog .f input{height:38px;padding:0 10px;border:1px solid var(--line-strong);b
 @keyframes btnspin{to{transform:rotate(360deg)}}
 .vopts{display:flex;flex-direction:column;gap:8px}
 .vopt{display:flex;align-items:center;gap:8px;cursor:pointer}
+.vcake{margin-top:8px;padding-top:12px;border-top:1px solid var(--line);font-weight:600}
+.cakebadge{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.22);font-size:15px;line-height:1;cursor:default;transform:translateY(-5px)}
+.cakebadge[hidden]{display:none}
+.cakebtn{flex:none;height:28px;padding:0 9px;border:1px dashed var(--line-strong);border-radius:99px;background:transparent;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer}
+.cakebtn:hover{border-color:var(--green-line);color:var(--green-d)}
+.cakebtn[aria-pressed="true"]{border:1px solid var(--green-line);background:var(--green);color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18)}
+.cakebtn[hidden]{display:none}
 .vactions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
