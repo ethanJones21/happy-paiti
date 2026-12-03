@@ -335,11 +335,31 @@ function renderAll(){
   renderProds(); renderBdaySelect(); renderPeople(); $('cake').value = S.cake; renderTable(); $('popen').checked = !!S.poll.open; renderPoll();
 }
 
+// Esqueleto de la tabla mientras responde la base (renderPublic lo reemplaza)
+function renderSkeleton(){
+  const cols = 10, bar = w => `<span class="sk" style="width:${w}"></span>`;
+  const row = (tag, first) => `<tr><${tag} class="sticky">${first}</${tag}>${`<${tag}>${bar('34px')}</${tag}>`.repeat(cols)}</tr>`;
+  $('thead').innerHTML = row('th', bar('90px'));
+  $('tbody').innerHTML = Array.from({length:8}, (_,i)=>row('td', bar([96,72,110,84][i%4]+'px'))).join('');
+  $('empty').hidden = true;
+  $('tw').setAttribute('aria-busy','true');
+}
+
 // ---- Arranque ----
 if(ADMIN){ startAdmin(); }
 else {
-  const pull = () => fetchState().then(st=>{ if(st) S = st; renderAll(); }).catch(()=>{ if(!document.querySelector('#tbody tr')) renderAll(); });
-  renderAll();
+  // Nunca se pintan los datos de ejemplo de defaults(): hasta que responda la base sólo se ve el aviso
+  S = {cake:0, bday:'', prods:[], people:[], seq:100};
+  let loaded = false;
+  const done = t => { $('tw').removeAttribute('aria-busy'); $('empty').textContent = t; };
+  const pull = () => fetchState()
+    .then(st=>{ if(st) S = st; loaded = true; done('Aún no hay personas.'); renderAll(); })
+    .catch(()=>{
+      if(loaded) return;   // si ya había datos, se conservan
+      $('thead').innerHTML = $('tbody').innerHTML = '';
+      done('No se pudieron cargar los datos. Pulsa Refrescar.'); $('empty').hidden = false;
+    });
+  renderSkeleton();
   pull();
   setInterval(()=>{ if(!document.hidden) pull(); }, 30000);
   // Al volver a la pestaña se actualiza en el acto (el navegador pausa los timers en segundo plano)
@@ -350,6 +370,7 @@ else {
     if(rb.disabled) return;
     const txt = rb.textContent;
     rb.disabled = true; rb.classList.add('loading'); rb.textContent = 'Actualizando…';
+    if(!loaded) renderSkeleton();
     try{ await pull(); }finally{ rb.disabled = false; rb.classList.remove('loading'); rb.textContent = txt; }
   });
 }

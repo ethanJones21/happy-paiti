@@ -206,4 +206,7 @@ dialog .f input{height:38px;padding:0 10px;border:1px solid var(--line-strong);b
 .cakebtn:hover{border-color:var(--green-line);color:var(--green-d)}
 .cakebtn[aria-pressed="true"]{border:1px solid var(--green-line);background:var(--green);color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18)}
 .cakebtn[hidden]{display:none}
+.sk{display:inline-block;height:12px;border-radius:6px;vertical-align:middle;background:linear-gradient(90deg,#e6e9e4 25%,#f4f6f3 50%,#e6e9e4 75%) 0 0/200% 100%;animation:skmove 1.2s linear infinite}
+@keyframes skmove{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
 .vactions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
