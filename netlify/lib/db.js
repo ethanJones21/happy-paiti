@@ -3,7 +3,7 @@ const { MongoClient } = require('mongodb');
 // Colecciones:
 //   config        1 documento (_id 'main'): torta, cumpleañero, contador de ids, votación abierta/cerrada
 //   products      { _id, name, price, group, order }
-//   people        { _id, name, email, paid, excluded, voteCount, soloTorta, order }   (email: privado, sólo lo ve el admin; sirve para validar el voto)
+//   people        { _id, name, email, passwordHash, paid, excluded, voteCount, soloTorta, order }   (email: privado, sólo lo ve el admin; sirve para validar el voto)
 //   consumptions  { _id 'personId:productId', personId, productId }   <- qué consumió cada persona
 //   votes         { _id 'personId:grupo', personId, group, productId, name }
 //                 Votación fija: una pregunta por grupo (bebidas, comida); las opciones son los productos del grupo.
@@ -11,6 +11,11 @@ const { MongoClient } = require('mongodb');
 
 const VOTE_GROUPS = ['bebidas', 'comida'];
 const MAX_VOTES = 2; // envíos de voto por persona (se reinicia al cambiar de cumpleañero)
+const GROUPS = [...VOTE_GROUPS, 'adicionales'];
+
+// Los ids terminan dentro del HTML: sólo letras, números, guion y guion bajo
+const isId = (v) => /^[\w-]{1,40}$/.test(String(v));
+const validIds = (s) => [...s.people, ...s.prods].every((x) => x && isId(x.id)) && (!s.bday || isId(s.bday));
 
 let client;
 async function getDb() {
@@ -48,14 +53,18 @@ async function sync(col, docs) {
 
 async function saveState(d, s) {
   const prods = s.prods.map((p, i) => ({
-    _id: String(p.id), name: String(p.name || ''), price: +p.price || 0, group: String(p.group || 'adicionales'), order: i,
+    _id: String(p.id), name: String(p.name || ''), price: +p.price || 0, group: GROUPS.includes(p.group) ? p.group : 'adicionales', order: i,
   }));
   // El correo se puede haber puesto directo en la base: si el cliente no lo manda, se conserva el que había
   const prevPeople = await d.collection('people').find({}).toArray();
   const prevEmail = Object.fromEntries(prevPeople.map((p) => [p._id, p.email || '']));
+  // La contraseña (hasheada) sólo se carga en la base: hay que conservarla al guardar desde el panel
+  const prevHash = Object.fromEntries(prevPeople.map((p) => [p._id, p.passwordHash]));
   // El contador de votos lo lleva el servidor (el cliente no lo manda); vuelve a cero si cambia el cumpleañero
   const prevCfg = await d.collection('config').findOne({ _id: 'main' });
-  const bdayChanged = !!prevCfg && String(prevCfg.bdayId || '') !== String(s.bday || '');
+  // Un evento nuevo (otro eventId) empieza de cero: sin votos y con el contador en cero
+  const eventChanged = !!prevCfg && String(prevCfg.eventId || '') !== String(s.eventId || '');
+  const bdayChanged = eventChanged || (!!prevCfg && String(prevCfg.bdayId || '') !== String(s.bday || ''));
   const prevVotes = Object.fromEntries(prevPeople.map((p) => [p._id, p.voteCount || 0]));
   const prevSolo = Object.fromEntries(prevPeople.map((p) => [p._id, !!p.soloTorta]));
   // Quien tiene marcada una bebida o comida ya no es "solo torta"
@@ -64,6 +73,7 @@ async function saveState(d, s) {
     _id: String(p.id), name: String(p.name || ''),
     email: String(p.email !== undefined ? p.email : prevEmail[String(p.id)] || '').trim().toLowerCase(),
     excluded: !!p.excluded,
+    ...(prevHash[String(p.id)] && { passwordHash: prevHash[String(p.id)] }),
     soloTorta: !!(p.soloTorta !== undefined ? p.soloTorta : prevSolo[String(p.id)]) && !voteProds.some((id) => p.items && p.items[id]),
     voteCount: bdayChanged ? 0 : prevVotes[String(p.id)] || 0,
     paid: p.paid == null || p.paid === '' ? null : +p.paid, order: i,
@@ -79,7 +89,17 @@ async function saveState(d, s) {
   });
   const config = {
     _id: 'main', cake: +s.cake || 0, bdayId: s.bday || '', seq: +s.seq || 100,
+    // Evento actual: nombre, si tiene votación (sin votación los precios se dividen entre todos) e id para detectar uno nuevo
+    name: String(s.name || '').slice(0, 60), voting: s.voting !== false, eventId: String(s.eventId || '').slice(0, 40),
     pollOpen: !(s.poll && s.poll.open === false), updatedAt: new Date(),
+    // Plantillas para reusar un evento: sólo título, si tiene votación y productos (nombre, precio, grupo).
+    // Si el cliente no las manda, se conservan las que había
+    templates: Array.isArray(s.templates) ? s.templates.filter((t) => t && isId(t.id)).map((t) => ({
+      id: String(t.id), name: String(t.name || '').slice(0, 60), title: String(t.title || '').slice(0, 60), voting: t.voting !== false,
+      prods: (Array.isArray(t.prods) ? t.prods : []).map((p) => ({
+        name: String((p && p.name) || '').slice(0, 60), price: +(p && p.price) || 0, group: p && GROUPS.includes(p.group) ? p.group : 'adicionales',
+      })),
+    })) : (prevCfg && prevCfg.templates) || [],
   };
 
   await sync(d.collection('products'), prods);
@@ -88,6 +108,7 @@ async function saveState(d, s) {
 
   // Votos huérfanos (producto/persona borrados, producto que cambió de grupo, formato viejo) se descartan
   const votes = d.collection('votes');
+  if (eventChanged || config.voting === false) await votes.deleteMany({});
   await votes.deleteMany({ group: { $nin: VOTE_GROUPS } });
   for (const g of VOTE_GROUPS) {
     await votes.deleteMany({ group: g, productId: { $nin: prods.filter((p) => p.group === g).map((p) => p._id) } });
@@ -116,6 +137,7 @@ async function loadState(d) {
   // Compatibilidad: la versión anterior guardaba config.poll.open
   const open = config.pollOpen !== undefined ? config.pollOpen : !(config.poll && config.poll.open === false);
   return {
+    name: config.name || '', voting: config.voting !== false, eventId: config.eventId || '', templates: config.templates || [],
     cake: config.cake, bday: config.bdayId, seq: config.seq,
     prods: prods.map((p) => ({ id: p._id, name: p.name, price: p.price, group: p.group })),
     people: people.map((p) => ({ id: p._id, name: p.name, email: p.email || '', voteCount: p.voteCount || 0, soloTorta: !!p.soloTorta, items: items[p._id] || {}, paid: p.paid, excluded: p.excluded })),
@@ -132,4 +154,4 @@ async function voteCounts(d) {
   return Object.fromEntries(rows.map((r) => [r._id, r.n]));
 }
 
-module.exports = { VOTE_GROUPS, MAX_VOTES, getDb, loadState, saveState, voteCounts };
+module.exports = { VOTE_GROUPS, MAX_VOTES, getDb, loadState, saveState, validIds, voteCounts };

@@ -23,6 +23,7 @@
   </form>
   <a class="back" href="/">← Ver la tabla pública</a>
 </main>
+<script src="/eye.js"></script>
 <script>
 const KEY = 'cumple-admin-token';
 const $ = (id) => document.getElementById(id);
@@ -35,6 +36,7 @@ $('loginForm').addEventListener('submit', async (e) => {
       body: JSON.stringify({ user: $('user').value.trim(), password: $('pass').value }),
     });
     if (r.status === 401) { $('msg').textContent = 'Usuario o contraseña incorrectos.'; $('pass').select(); return; }
+    if (r.status === 429) { $('msg').textContent = 'Demasiados intentos. Espera 15 minutos.'; return; }
     if (!r.ok) throw 0;
     const { token } = await r.json();
     sessionStorage.setItem(KEY, token);

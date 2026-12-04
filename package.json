@@ -3,7 +3,9 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "dev": "netlify dev"
+    "dev": "netlify dev",
+    "clean": "node -e \"for (const d of ['.netlify/functions-serve', '.netlify/functions-internal', 'node_modules/.cache']) require('fs').rmSync(d, { recursive: true, force: true })\"",
+    "dev:clean": "npm run clean && netlify dev"
   },
   "dependencies": {
     "mongodb": "^6.10.0"

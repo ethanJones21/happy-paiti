@@ -1,4 +1,8 @@
 const { VOTE_GROUPS, MAX_VOTES, getDb, voteCounts } = require('../lib/db');
+const { verifyPassword } = require('../lib/password');
+const { clientIp, reserveAttempt } = require('../lib/ratelimit');
+
+const LOCK_MS = 30 * 1000; // por si una función muere sin soltar el candado
 
 const json = (status, body) => ({
   statusCode: status,
@@ -10,15 +14,17 @@ const json = (status, body) => ({
 const norm = (s) =>
   String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 
-// Body: { name, email, picks: { bebidas: 'p1', comida: 'p3' }, soloTorta }  (se puede votar una, las dos o solo torta)
+// Body: { name, email, password, picks: { bebidas: 'p1', comida: 'p3' }, soloTorta }  (se puede votar una, las dos o solo torta)
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'method not allowed' });
+  let release;
   try {
-    const { name, email, picks, soloTorta } = JSON.parse(event.body || '{}');
+    const { name, email, password, picks, soloTorta } = JSON.parse(event.body || '{}');
     const d = await getDb();
     const config = await d.collection('config').findOne({ _id: 'main' });
     const open = config && (config.pollOpen !== undefined ? config.pollOpen : !(config.poll && config.poll.open === false));
-    if (!open) return json(403, { error: 'closed' });
+    // Evento sin votación (p. ej. Navidad): no se aceptan votos
+    if (!open || config.voting === false) return json(403, { error: 'closed' });
 
     // Cada elección debe ser un producto del grupo que corresponde a la pregunta
     const cakeOnly = soloTorta === true; // sin bebida ni comida: se ignoran los picks
@@ -33,13 +39,22 @@ exports.handler = async (event) => {
     if (!cakeOnly && !chosen.length) return json(400, { error: 'invalid option' });
 
     const people = await d.collection('people').find({}).toArray();
-    // Hay que coincidir en nombre Y correo (la misma respuesta si falla cualquiera de los dos)
+    // Hay que coincidir en nombre, correo Y contraseña (la misma respuesta si falla cualquiera de los tres)
     const mail = String(email || '').trim().toLowerCase();
+    // Fallos cada 15 minutos: 5 por IP y correo, 50 por IP (la oficina puede compartirla) y 30 por correo
+    const ip = clientIp(event);
+    const key = mail.slice(0, 100);
+    const success = await reserveAttempt(d, [[`vote:${ip}:${key}`, 5], [`vote-ip:${ip}`, 50], [`vote-mail:${key}`, 30]]);
+    if (!success) return json(429, { error: 'too many attempts' });
     const matches = people.filter(
       (p) => norm(p.name) && norm(p.name) === norm(name) && p.email && mail && p.email.toLowerCase() === mail
     );
-    if (matches.length !== 1) return json(404, { error: 'unknown name' });
+    if (matches.length !== 1 || !verifyPassword(password, matches[0].passwordHash)) {
+      await new Promise((r) => setTimeout(r, 600));
+      return json(401, { error: 'invalid credentials' });
+    }
     const person = matches[0];
+    await success();
 
     // El cumpleañero no vota: lo que consume lo elige el admin en el panel
     if (config.bdayId && String(person._id) === String(config.bdayId)) return json(403, { error: 'birthday person' });
@@ -47,12 +62,18 @@ exports.handler = async (event) => {
     // Los excluidos no participan en el reparto, así que tampoco votan
     if (person.excluded) return json(403, { error: 'excluded' });
 
-    // Máximo MAX_VOTES envíos por persona (incremento atómico: dos envíos simultáneos no se cuelan)
+    // Máximo MAX_VOTES envíos por persona, y de a uno: el candado evita que dos envíos simultáneos
+    // se mezclen y dejen dos bebidas o dos comidas marcadas
+    const now = new Date();
     const inc = await d.collection('people').updateOne(
-      { _id: person._id, $or: [{ voteCount: { $exists: false } }, { voteCount: { $lt: MAX_VOTES } }] },
-      { $inc: { voteCount: 1 }, $set: { soloTorta: cakeOnly } }
+      { _id: person._id, voteCount: { $not: { $gte: MAX_VOTES } }, voteLock: { $not: { $gt: now } } },
+      { $inc: { voteCount: 1 }, $set: { soloTorta: cakeOnly, voteLock: new Date(now.getTime() + LOCK_MS) } }
     );
-    if (!inc.matchedCount) return json(403, { error: 'vote limit' });
+    if (!inc.matchedCount) {
+      const cur = await d.collection('people').findOne({ _id: person._id });
+      return cur && cur.voteCount >= MAX_VOTES ? json(403, { error: 'vote limit' }) : json(409, { error: 'busy' });
+    }
+    release = () => d.collection('people').updateOne({ _id: person._id }, { $unset: { voteLock: '' } });
 
     // Cada envío reemplaza el voto anterior: si ahora no eligió algo de un grupo, se borra lo que tenía ahí
     for (const g of VOTE_GROUPS.filter((g) => !chosen.some((c) => c.group === g))) {
@@ -81,5 +102,7 @@ exports.handler = async (event) => {
   } catch (e) {
     console.error(e);
     return json(500, { error: 'server error' });
+  } finally {
+    if (release) await release().catch((e) => console.error(e));
   }
 };

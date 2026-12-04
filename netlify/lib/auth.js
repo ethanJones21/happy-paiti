@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { getDb } = require('./db');
 
 const TTL_MS = 8 * 60 * 60 * 1000; // la sesión dura 8 horas
 
@@ -20,25 +21,43 @@ function checkCredentials(user, password) {
 }
 
 function issueToken(user) {
-  const payload = Buffer.from(JSON.stringify({ u: user, exp: Date.now() + TTL_MS })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ u: user, exp: Date.now() + TTL_MS, jti: crypto.randomUUID() })).toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
 
-function verifyToken(token) {
-  if (!token || !secret()) return false;
+// Devuelve el contenido del token si la firma es válida y no venció; si no, null
+function readToken(token) {
+  if (!token || !secret()) return null;
   const [payload, sig] = String(token).split('.');
-  if (!payload || !sig || !safeEqual(sig, sign(payload))) return false;
+  if (!payload || !sig || !safeEqual(sig, sign(payload))) return null;
   try {
-    return JSON.parse(Buffer.from(payload, 'base64url').toString()).exp > Date.now();
+    const t = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    return t.jti && t.exp > Date.now() ? t : null;
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
 // Lee "Authorization: Bearer <token>"
-function isAdmin(event) {
+function bearer(event) {
   const h = event.headers['authorization'] || event.headers['Authorization'] || '';
-  return verifyToken(h.replace(/^Bearer\s+/i, ''));
+  return readToken(h.replace(/^Bearer\s+/i, ''));
 }
 
-module.exports = { checkCredentials, issueToken, verifyToken, isAdmin };
+// Además de la firma, la sesión no debe estar cerrada (revoked { _id: jti, exp })
+async function isAdmin(event) {
+  const t = bearer(event);
+  if (!t) return false;
+  return !(await (await getDb()).collection('revoked').findOne({ _id: t.jti }));
+}
+
+async function revokeToken(event) {
+  const t = bearer(event);
+  if (!t) return false;
+  const col = (await getDb()).collection('revoked');
+  await col.createIndex({ exp: 1 }, { expireAfterSeconds: 0 }); // se borra solo cuando el token ya venció
+  await col.updateOne({ _id: t.jti }, { $set: { exp: new Date(t.exp) } }, { upsert: true });
+  return true;
+}
+
+module.exports = { checkCredentials, issueToken, isAdmin, revokeToken };

@@ -26,18 +26,39 @@
       <p class="sub">Marca los productos de cada persona; el precio unitario está en el encabezado. Escribe en <b>Pagó</b> el monto entregado y <b>¿Pagó?</b> se llena solo.</p>
     </div>
     <div class="actions"><span id="status" class="note" role="status" style="align-self:center"></span>
-      <button class="btn danger" id="btnReset"><svg class="ico"><use href="#i-reset"/></svg>Nuevo cumpleaños</button>
+      <button class="btn danger" id="btnReset"><svg class="ico"><use href="#i-reset"/></svg>Nuevo evento</button>
       <button class="btn logout" id="btnLogout" type="button">Salir</button>
     </div>
   </header>
 
   <nav class="tabs" role="tablist" aria-label="Secciones del panel">
     <button class="tab" role="tab" id="tab-home" aria-controls="pane-home" data-tab="home" type="button">Home</button>
-    <button class="tab" role="tab" id="tab-cumpleanero" aria-controls="pane-cumpleanero" data-tab="cumpleanero" type="button">Cumpleañero</button>
-    <button class="tab" role="tab" id="tab-participantes" aria-controls="pane-participantes" data-tab="participantes" type="button">Participantes</button>
+    <button class="tab" role="tab" id="tab-evento" aria-controls="pane-evento" data-tab="evento" type="button">Evento</button>
+    <button class="tab" role="tab" id="tab-cumpleanero" data-cumple aria-controls="pane-cumpleanero" data-tab="cumpleanero" type="button">Cumpleañero</button>
+    <button class="tab" role="tab" id="tab-participantes" data-cumple aria-controls="pane-participantes" data-tab="participantes" type="button">Participantes</button>
     <button class="tab" role="tab" id="tab-productos" aria-controls="pane-productos" data-tab="productos" type="button">Productos</button>
-    <button class="tab" role="tab" id="tab-preguntas" aria-controls="pane-preguntas" data-tab="preguntas" type="button">Preguntas</button>
+    <button class="tab" role="tab" id="tab-preguntas" data-cumple aria-controls="pane-preguntas" data-tab="preguntas" type="button">Preguntas</button>
   </nav>
+
+  <div class="tabpane" role="tabpanel" id="pane-evento" aria-labelledby="tab-evento" hidden>
+  <section class="panel settings" aria-label="Evento">
+    <label class="f">Nombre del evento
+      <input type="text" id="evName" maxlength="60" placeholder="Ej. Navidad 2026 (vacío: Cumpleaños de …)">
+    </label>
+    <label class="f">Con votación
+      <input type="checkbox" id="evVoting">
+    </label>
+    <p class="note" style="flex:1 1 320px;margin:0"><b>Con votación</b>: funciona como el cumpleaños (cada uno vota y paga lo suyo, más torta y lo del cumpleañero). <b>Sin votación</b>: el precio de cada producto se divide entre todos los participantes; no hay botón Votar.</p>
+  </section>
+
+  <section class="panel people" aria-label="Plantillas">
+    <h2 class="subh">Plantillas</h2>
+    <p class="note" style="margin:0 0 12px">Guarda el título, si tiene votación y los productos (precio y grupo) de este evento para reusarlos al crear otro. No se guardan personas, pagos, cumpleañero ni torta.</p>
+    <button class="btn" id="saveTpl" type="button" style="margin-bottom:12px"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Guardar como plantilla</button>
+    <ul class="plist" id="tplList"></ul>
+    <p class="empty-inline" id="tplEmpty" hidden>Aún no hay plantillas.</p>
+  </section>
+  </div>
 
   <div class="tabpane" role="tabpanel" id="pane-cumpleanero" aria-labelledby="tab-cumpleanero" hidden>
   <section class="panel settings" aria-label="Cumpleañero">
@@ -52,7 +73,8 @@
 
   <div class="tabpane" role="tabpanel" id="pane-participantes" aria-labelledby="tab-participantes" hidden>
   <section class="panel people" aria-label="Participantes">
-    <p class="note" style="margin:0 0 12px">El correo es privado y sirve para validar el voto de cada participante.</p>
+    <p class="note" style="margin:0 0 12px">El correo es privado y sirve para validar el voto de cada participante. Restablecer deja la contraseña en 12345678.</p>
+    <button class="btn danger" id="resetAllPass" type="button" style="margin-bottom:12px"><svg class="ico" aria-hidden="true"><use href="#i-reset"/></svg>Restablecer todas las contraseñas</button>
     <ul class="plist" id="plist"></ul>
     <p class="empty-inline" id="plistEmpty" hidden>Aún no hay participantes. Agrégalos en Home.</p>
   </section>
@@ -105,14 +127,56 @@
   </div>
 </div>
 
+<dialog id="passDlg">
+  <form id="passForm" method="dialog" novalidate>
+    <h2 id="passTitle"></h2>
+    <label class="f">Nueva contraseña (mínimo 6 caracteres)
+      <input type="password" id="passNew" autocomplete="new-password">
+    </label>
+    <label class="f">Repite la contraseña
+      <input type="password" id="passRep" autocomplete="new-password">
+    </label>
+    <p class="voteerr" id="passMsg" role="alert"></p>
+    <div class="vactions">
+      <button class="btn" id="passCancel" type="button">Cancelar</button>
+      <button class="btn primary" id="passSave" type="submit">Guardar contraseña</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="evDlg">
+  <form id="evForm" method="dialog" novalidate>
+    <h2>Nuevo evento</h2>
+    <p class="note" style="margin:0 0 12px">Se borra lo del evento anterior: productos, pagos, votos, cumpleañero y torta. Se conservan las personas y las plantillas.</p>
+    <label class="f">Plantilla
+      <select id="evTpl"></select>
+    </label>
+    <label class="f">Nombre del evento
+      <input type="text" id="evNewName" maxlength="60" placeholder="Ej. Navidad 2026 o Fiesta sorpresa">
+    </label>
+    <fieldset class="vq">
+      <legend>¿Tiene votación?</legend>
+      <label class="vopt"><input type="radio" name="evVote" value="1"> Con votación (como el cumpleaños)</label>
+      <label class="vopt"><input type="radio" name="evVote" value="0"> Sin votación (precios divididos entre todos)</label>
+    </fieldset>
+    <p class="voteerr" id="evMsg" role="alert"></p>
+    <div class="vactions">
+      <button class="btn" id="evCancel" type="button">Cancelar</button>
+      <button class="btn primary" type="submit">Crear evento</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/eye.js"></script>
 <script src="/app.js"></script>
 <script>
 (function(){
   var tabs=[].slice.call(document.querySelectorAll('.tab'));
   function show(name){
-    if(!document.getElementById('pane-'+name)) name='home';
+    var tb=document.getElementById('tab-'+name);
+    if(!document.getElementById('pane-'+name)||(tb&&tb.hidden)) name='home';
     tabs.forEach(function(t){var on=t.dataset.tab===name;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;});
-    ['home','cumpleanero','participantes','productos','preguntas'].forEach(function(n){document.getElementById('pane-'+n).hidden=n!==name;});
+    ['home','evento','cumpleanero','participantes','productos','preguntas'].forEach(function(n){document.getElementById('pane-'+n).hidden=n!==name;});
     try{history.replaceState(null,'','#'+name);}catch(e){}
   }
   tabs.forEach(function(t,i){
@@ -122,6 +186,7 @@
       var n=tabs[(i+d+tabs.length)%tabs.length]; n.focus(); show(n.dataset.tab); e.preventDefault();
     });
   });
+  window.showTab=show;
   show(location.hash.slice(1));
 })();
 </script>
